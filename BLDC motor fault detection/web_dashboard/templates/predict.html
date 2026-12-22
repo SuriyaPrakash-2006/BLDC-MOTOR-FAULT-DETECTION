@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Fault Prediction — BLDC Monitor</title>
+  <style>
+    /* ── Base ─────────────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:       #0d1117;
+      --surface:  #161b22;
+      --border:   #30363d;
+      --muted:    #7d8590;
+      --text:     #e6edf3;
+      --normal:   #3fb950;
+      --overheat: #f85149;
+      --rotation: #e3a008;
+      --mechanic: #a371f7;
+    }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ───────────────────────────────────────────────────────────── */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 28px;
+      height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky; top: 0; z-index: 50;
+    }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1rem; }
+    .nav-links { display: flex; gap: 8px; }
+    .nav-links a {
+      padding: 6px 16px;
+      border-radius: 6px;
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--muted);
+      transition: background 0.2s, color 0.2s;
+    }
+    .nav-links a:hover  { background: var(--border); color: var(--text); }
+    .nav-links a.active { background: #1f6feb; color: #fff; }
+    .live-pill {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 0.78rem; color: var(--muted);
+    }
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--normal);
+      animation: blink 1.4s ease infinite;
+    }
+    @keyframes blink {
+      0%,100% { opacity:1; }
+      50%      { opacity:0.3; }
+    }
+
+    /* ── Page body ────────────────────────────────────────────────────────── */
+    .page {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 36px 24px 48px;
+      gap: 32px;
+    }
+
+    /* ── Top status strip ─────────────────────────────────────────────────── */
+    .status-strip {
+      width: 100%;
+      max-width: 900px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      transition: border-color 0.5s;
+    }
+    .strip-left { display: flex; flex-direction: column; gap: 4px; }
+    .strip-eyebrow { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1.2px; }
+    #detected-name {
+      font-size: 2rem; font-weight: 800; letter-spacing: -0.5px;
+      transition: color 0.5s;
+    }
+    #detected-conf { font-size: 0.9rem; color: var(--muted); margin-top: 2px; }
+    .strip-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .mini-sensor {
+      font-size: 0.8rem; color: var(--muted);
+      display: flex; gap: 6px; align-items: center;
+    }
+    .mini-sensor strong { color: var(--text); }
+    #ir-pill {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 99px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    #timestamp-line { font-size: 0.72rem; color: var(--muted); margin-top: 6px; }
+
+    /* ── Title ────────────────────────────────────────────────────────────── */
+    .section-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      align-self: flex-start;
+      max-width: 900px;
+      width: 100%;
+    }
+
+    /* ── Four gauge cards ─────────────────────────────────────────────────── */
+    .gauges {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 20px;
+      width: 100%;
+      max-width: 900px;
+    }
+    .gauge-card {
+      --c: #fff;
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 20px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.5s, box-shadow 0.5s;
+    }
+    .gauge-card.top {
+      border-color: var(--c);
+      box-shadow: 0 0 0 1px var(--c), 0 8px 32px -6px var(--c);
+    }
+    /* glow behind card when active */
+    .gauge-card::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(ellipse at 50% 110%, var(--c), transparent 70%);
+      opacity: 0;
+      transition: opacity 0.5s;
+      pointer-events: none;
+    }
+    .gauge-card.top::before { opacity: 0.08; }
+
+    .gc-icon  { font-size: 1.8rem; line-height: 1; }
+    .gc-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: var(--c);
+    }
+
+    /* SVG ring gauge */
+    .ring-wrap { position: relative; width: 110px; height: 110px; }
+    .ring-wrap svg { transform: rotate(-90deg); }
+    .r-bg { fill: none; stroke: #21262d; stroke-width: 9; }
+    .r-fg {
+      fill: none;
+      stroke: var(--c);
+      stroke-width: 9;
+      stroke-linecap: round;
+      stroke-dasharray: 283;
+      stroke-dashoffset: 283;
+      transition: stroke-dashoffset 0.9s cubic-bezier(.4,0,.2,1);
+    }
+    .ring-center {
+      position: absolute; top:50%; left:50%;
+      transform: translate(-50%,-50%);
+      text-align: center;
+    }
+    .ring-pct {
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: var(--c);
+      line-height: 1;
+    }
+    .ring-sub { font-size: 0.6rem; color: var(--muted); margin-top: 2px; }
+
+    /* bar under ring */
+    .gc-bar-track {
+      width: 100%;
+      height: 5px;
+      background: #21262d;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .gc-bar-fill {
+      height: 100%;
+      background: var(--c);
+      border-radius: 99px;
+      width: 0%;
+      transition: width 0.9s cubic-bezier(.4,0,.2,1);
+    }
+
+    /* ── Verdict box ──────────────────────────────────────────────────────── */
+    .verdict {
+      width: 100%; max-width: 900px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 24px 32px;
+      display: flex;
+      gap: 20px;
+      align-items: flex-start;
+      transition: border-color 0.5s;
+    }
+    .verdict-icon { font-size: 2.4rem; line-height: 1; flex-shrink: 0; }
+    .verdict-body { display: flex; flex-direction: column; gap: 6px; }
+    .verdict-title { font-size: 1rem; font-weight: 700; }
+    .verdict-desc  { font-size: 0.85rem; color: var(--muted); line-height: 1.6; }
+
+    /* ── Source tag ───────────────────────────────────────────────────────── */
+    footer {
+      text-align: center;
+      padding: 16px;
+      font-size: 0.75rem;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+    #src-tag { color: #58a6ff; font-weight: 600; }
+
+    /* ── Responsive ───────────────────────────────────────────────────────── */
+    @media (max-width: 780px) {
+      .gauges { grid-template-columns: repeat(2,1fr); }
+    }
+    @media (max-width: 480px) {
+      .gauges { grid-template-columns: 1fr 1fr; gap: 12px; }
+      .gauge-card { padding: 20px 12px 18px; }
+      .ring-wrap { width: 90px; height: 90px; }
+      .ring-pct { font-size: 1.15rem; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── HEADER ── -->
+<header>
+  <div class="logo">⚙️ &nbsp;BLDC Motor Monitor</div>
+  <div class="nav-links">
+    <a href="/">Dashboard</a>
+    <a href="/predict" class="active">Fault Prediction</a>
+  </div>
+  <div style="display:flex;align-items:center;gap:12px">
+    <span id="conn-badge" style="
+      display:inline-flex;align-items:center;gap:6px;
+      padding:4px 12px;border-radius:99px;font-size:0.75rem;font-weight:600;
+      background:#21262d;color:#7d8590;transition:all 0.4s">
+      <span id="conn-dot" style="width:7px;height:7px;border-radius:50%;background:#7d8590;transition:background 0.4s"></span>
+      <span id="conn-label">Connecting…</span>
+    </span>
+    <div class="live-pill">
+      <span class="dot"></span>
+      <span id="hdr-time">--:--:--</span>
+    </div>
+  </div>
+</header>
+
+<!-- ── PAGE ── -->
+<div class="page">
+
+  <!-- Status strip -->
+  <div class="status-strip" id="status-strip">
+    <div class="strip-left">
+      <div class="strip-eyebrow">Detected Fault</div>
+      <div id="detected-name">—</div>
+      <div id="detected-conf">Connecting to model…</div>
+    </div>
+    <div class="strip-right">
+      <div class="mini-sensor">🌡️ &nbsp;Temp &nbsp;<strong id="sv-temp">--</strong> °C</div>
+      <div class="mini-sensor">🔊 &nbsp;Sound &nbsp;<strong id="sv-sound">--</strong> ADC</div>
+      <div class="mini-sensor">🔄 &nbsp;Rotation &nbsp;<span id="ir-pill">--</span></div>
+      <div id="timestamp-line">Last update: --:--:--</div>
+    </div>
+  </div>
+
+  <div class="section-title">⚡ Fault Probability (% confidence)</div>
+
+  <!-- Gauge cards -->
+  <div class="gauges">
+
+    <div class="gauge-card" id="gc-NORMAL" style="--c: #3fb950">
+      <div class="gc-icon">✅</div>
+      <div class="gc-label">Normal</div>
+      <div class="ring-wrap">
+        <svg viewBox="0 0 100 100" width="110" height="110">
+          <circle class="r-bg" cx="50" cy="50" r="45"/>
+          <circle class="r-fg" id="rf-NORMAL" cx="50" cy="50" r="45"/>
+        </svg>
+        <div class="ring-center">
+          <div class="ring-pct" id="rp-NORMAL">0%</div>
+          <div class="ring-sub">prob.</div>
+        </div>
+      </div>
+      <div class="gc-bar-track"><div class="gc-bar-fill" id="rb-NORMAL"></div></div>
+    </div>
+
+    <div class="gauge-card" id="gc-OVERHEATING" style="--c: #f85149">
+      <div class="gc-icon">🔥</div>
+      <div class="gc-label">Overheating</div>
+      <div class="ring-wrap">
+        <svg viewBox="0 0 100 100" width="110" height="110">
+          <circle class="r-bg" cx="50" cy="50" r="45"/>
+          <circle class="r-fg" id="rf-OVERHEATING" cx="50" cy="50" r="45"/>
+        </svg>
+        <div class="ring-center">
+          <div class="ring-pct" id="rp-OVERHEATING">0%</div>
+          <div class="ring-sub">prob.</div>
+        </div>
+      </div>
+      <div class="gc-bar-track"><div class="gc-bar-fill" id="rb-OVERHEATING"></div></div>
+    </div>
+
+    <div class="gauge-card" id="gc-ROTATION_FAULT" style="--c: #e3a008">
+      <div class="gc-icon">🛑</div>
+      <div class="gc-label">Rotation Fault</div>
+      <div class="ring-wrap">
+        <svg viewBox="0 0 100 100" width="110" height="110">
+          <circle class="r-bg" cx="50" cy="50" r="45"/>
+          <circle class="r-fg" id="rf-ROTATION_FAULT" cx="50" cy="50" r="45"/>
+        </svg>
+        <div class="ring-center">
+          <div class="ring-pct" id="rp-ROTATION_FAULT">0%</div>
+          <div class="ring-sub">prob.</div>
+        </div>
+      </div>
+      <div class="gc-bar-track"><div class="gc-bar-fill" id="rb-ROTATION_FAULT"></div></div>
+    </div>
+
+    <div class="gauge-card" id="gc-MECHANICAL" style="--c: #a371f7">
+      <div class="gc-icon">⚙️</div>
+      <div class="gc-label">Mechanical</div>
+      <div class="ring-wrap">
+        <svg viewBox="0 0 100 100" width="110" height="110">
+          <circle class="r-bg" cx="50" cy="50" r="45"/>
+          <circle class="r-fg" id="rf-MECHANICAL" cx="50" cy="50" r="45"/>
+        </svg>
+        <div class="ring-center">
+          <div class="ring-pct" id="rp-MECHANICAL">0%</div>
+          <div class="ring-sub">prob.</div>
+        </div>
+      </div>
+      <div class="gc-bar-track"><div class="gc-bar-fill" id="rb-MECHANICAL"></div></div>
+    </div>
+
+  </div>
+
+  <!-- Verdict box -->
+  <div class="verdict" id="verdict-box">
+    <div class="verdict-icon" id="v-icon">⏳</div>
+    <div class="verdict-body">
+      <div class="verdict-title" id="v-title">Loading prediction…</div>
+      <div class="verdict-desc"  id="v-desc">Waiting for live sensor data from the motor.</div>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  BLDC Fault Prediction Page &nbsp;|&nbsp; Team 2 &nbsp;|&nbsp;
+  Data source: <span id="src-tag">DEMO MODE</span>
+</footer>
+
+<script>
+  /* ── Fault config ─────────────────────────────────────────────────────── */
+  const CIRCUMFERENCE = 2 * Math.PI * 45;   // r=45
+
+  const FAULT_META = {
+    NORMAL: {
+      color: '#3fb950',
+      icon: '✅',
+      title: 'Motor is operating NORMALLY',
+      desc: 'All sensor readings are within safe limits. Temperature, sound, and rotation are all stable.',
+    },
+    OVERHEATING: {
+      color: '#f85149',
+      icon: '🔥',
+      title: 'WARNING — OVERHEATING detected!',
+      desc: 'Motor surface temperature is above the safe threshold. Check cooling, ventilation, and load.',
+    },
+    ROTATION_FAULT: {
+      color: '#e3a008',
+      icon: '🛑',
+      title: 'ALERT — ROTATION FAULT detected!',
+      desc: 'IR sensor shows motor is not rotating. Possible stall, bearing failure, or power issue.',
+    },
+    MECHANICAL: {
+      color: '#a371f7',
+      icon: '⚙️',
+      title: 'ALERT — MECHANICAL FAULT detected!',
+      desc: 'Abnormally high acoustic/vibration levels detected. Possible bearing wear or mechanical imbalance.',
+    },
+  };
+
+  /* ── Ring updater ─────────────────────────────────────────────────────── */
+  function setRing(key, pct) {
+    const offset = CIRCUMFERENCE * (1 - pct / 100);
+    document.getElementById('rf-' + key).style.strokeDashoffset = offset;
+    document.getElementById('rp-' + key).textContent = pct.toFixed(1) + '%';
+    document.getElementById('rb-' + key).style.width  = pct + '%';
+  }
+
+  /* ── Update entire page ───────────────────────────────────────────────── */
+  function updatePage(data) {
+    const { sensor, probabilities, primary_fault, primary_pct, timestamp, source } = data;
+    const meta = FAULT_META[primary_fault] || FAULT_META.NORMAL;
+
+    /* Header time */
+    document.getElementById('hdr-time').textContent = timestamp;
+
+    /* Status strip */
+    const strip = document.getElementById('status-strip');
+    strip.style.borderColor = meta.color;
+    const name = document.getElementById('detected-name');
+    name.textContent = meta.icon + '  ' + primary_fault.replace('_', ' ');
+    name.style.color = meta.color;
+    document.getElementById('detected-conf').textContent =
+      'Confidence: ' + primary_pct.toFixed(2) + '%';
+
+    /* Sensors */
+    document.getElementById('sv-temp').textContent  = sensor.temperature.toFixed(2);
+    document.getElementById('sv-sound').textContent = sensor.sound;
+    const irPill = document.getElementById('ir-pill');
+    irPill.textContent = sensor.ir_detection ? 'RUNNING' : 'STOPPED';
+    irPill.style.cssText = sensor.ir_detection
+      ? 'background:#1b4332;color:#3fb950;padding:2px 10px;border-radius:99px;font-size:0.72rem;font-weight:700;text-transform:uppercase'
+      : 'background:#3b1c1c;color:#f85149;padding:2px 10px;border-radius:99px;font-size:0.72rem;font-weight:700;text-transform:uppercase';
+
+    document.getElementById('timestamp-line').textContent = 'Last update: ' + timestamp;
+
+    /* Gauges */
+    const ORDER = ['NORMAL', 'OVERHEATING', 'ROTATION_FAULT', 'MECHANICAL'];
+    ORDER.forEach(key => {
+      const pct = probabilities[key] || 0;
+      setRing(key, pct);
+      const card = document.getElementById('gc-' + key);
+      if (key === primary_fault) {
+        card.classList.add('top');
+      } else {
+        card.classList.remove('top');
+      }
+    });
+
+    /* Verdict */
+    const vbox = document.getElementById('verdict-box');
+    vbox.style.borderColor = meta.color;
+    document.getElementById('v-icon').textContent  = meta.icon;
+    document.getElementById('v-title').textContent = meta.title;
+    document.getElementById('v-title').style.color = meta.color;
+    document.getElementById('v-desc').textContent  = meta.desc;
+
+    /* Source & connection badge */
+    const srcTag  = document.getElementById('src-tag');
+    const badge   = document.getElementById('conn-badge');
+    const dot     = document.getElementById('conn-dot');
+    const lbl     = document.getElementById('conn-label');
+
+    if (source === 'serial') {
+      dot.style.background   = '#3fb950';
+      badge.style.background = '#1b4332';
+      badge.style.color      = '#3fb950';
+      lbl.textContent        = '🔌 ESP32 — /dev/ttyUSB0';
+      srcTag.textContent     = 'LIVE — ESP32 Serial';
+      srcTag.style.color     = '#3fb950';
+    } else if (source === 'mysql') {
+      dot.style.background   = '#58a6ff';
+      badge.style.background = '#0d2340';
+      badge.style.color      = '#58a6ff';
+      lbl.textContent        = '🗄️ MySQL Live';
+      srcTag.textContent     = 'LIVE — MySQL';
+      srcTag.style.color     = '#58a6ff';
+    } else {
+      dot.style.background   = '#7d8590';
+      badge.style.background = '#21262d';
+      badge.style.color      = '#7d8590';
+      lbl.textContent        = '⚠️ Demo Mode';
+      srcTag.textContent     = 'DEMO MODE — No hardware connected';
+      srcTag.style.color     = '#e3a008';
+    }
+  }
+
+  /* ── Poll /api/predict every 2 s ─────────────────────────────────────── */
+  async function poll() {
+    try {
+      const data = await fetch('/api/predict').then(r => r.json());
+      updatePage(data);
+    } catch (e) {
+      console.warn('Poll error:', e);
+    }
+  }
+
+  poll();
+  setInterval(poll, 2000);
+</script>
+</body>
+</html>
+

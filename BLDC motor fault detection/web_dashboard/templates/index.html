@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BLDC Motor Fault Detection Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    /* ── Reset & Base ──────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:        #0d1117;
+      --surface:   #161b22;
+      --surface2:  #21262d;
+      --border:    #30363d;
+      --text:      #e6edf3;
+      --muted:     #7d8590;
+      --normal:    #3fb950;
+      --overheat:  #f85149;
+      --rotation:  #d29922;
+      --mechanic:  #a371f7;
+      --accent:    #58a6ff;
+      --radius:    12px;
+    }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+    }
+
+    /* ── Header ────────────────────────────────────────────────────── */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 1.1rem;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .logo-icon { font-size: 1.5rem; }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .live-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--normal);
+      animation: pulse 1.5s ease infinite;
+      display: inline-block;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.5; transform: scale(0.8); }
+    }
+    #status-badge {
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      transition: all 0.4s;
+    }
+
+    /* ── Layout ────────────────────────────────────────────────────── */
+    main {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      gap: 20px;
+    }
+
+    /* ── Motor Health Banner ────────────────────────────────────────── */
+    #health-banner {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      transition: border-color 0.4s;
+    }
+    .banner-left { flex: 1; }
+    .banner-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; }
+    #primary-fault-name {
+      font-size: 2.2rem;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      transition: color 0.4s;
+    }
+    #primary-fault-conf { font-size: 1rem; color: var(--muted); margin-top: 4px; }
+
+    /* Health ring */
+    .health-ring-wrap { position: relative; width: 120px; height: 120px; flex-shrink: 0; }
+    .health-ring-wrap svg { transform: rotate(-90deg); }
+    .ring-bg { fill: none; stroke: var(--surface2); stroke-width: 10; }
+    .ring-fg { fill: none; stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset 0.8s ease, stroke 0.4s; }
+    .health-ring-text {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+    }
+    .health-ring-text .val { font-size: 1.5rem; font-weight: 800; }
+    .health-ring-text .lbl { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+
+    /* ── Sensor Cards Row ────────────────────────────────────────────── */
+    .sensor-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .sensor-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .sensor-card .s-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+    .sensor-card .s-val {
+      font-size: 2rem; font-weight: 700;
+      transition: color 0.4s;
+    }
+    .sensor-card .s-unit { font-size: 0.85rem; color: var(--muted); }
+    .s-icon { font-size: 1.4rem; margin-bottom: 4px; }
+
+    /* ── Fault Probability Cards ─────────────────────────────────────── */
+    .fault-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+    .fault-card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: border-color 0.4s, box-shadow 0.4s;
+    }
+    .fault-card.active {
+      box-shadow: 0 0 0 1px var(--card-color), 0 4px 24px -4px var(--card-color);
+      border-color: var(--card-color);
+    }
+    .fault-card .fc-header { display: flex; justify-content: space-between; align-items: flex-start; }
+    .fault-card .fc-name { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--card-color); }
+    .fault-card .fc-icon { font-size: 1.4rem; }
+    .fault-card .fc-pct { font-size: 2.2rem; font-weight: 800; color: var(--card-color); line-height: 1; }
+    .fault-card .fc-bar-track {
+      height: 6px;
+      background: var(--surface2);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .fault-card .fc-bar-fill {
+      height: 100%;
+      background: var(--card-color);
+      border-radius: 99px;
+      width: 0%;
+      transition: width 0.8s cubic-bezier(0.4,0,0.2,1);
+    }
+
+    /* ── Charts Row ──────────────────────────────────────────────────── */
+    .charts-row {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 20px;
+    }
+    .chart-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+    }
+    .chart-card h3 {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 16px;
+    }
+
+    /* ── Recent Readings Table ───────────────────────────────────────── */
+    .table-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .table-card h3 {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th {
+      padding: 10px 16px;
+      text-align: left;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      border-bottom: 1px solid var(--border);
+    }
+    td { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface2); }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 99px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    /* ── Responsive ──────────────────────────────────────────────────── */
+    @media (max-width: 900px) {
+      .fault-grid { grid-template-columns: repeat(2, 1fr); }
+      .charts-row { grid-template-columns: 1fr; }
+      .sensor-row  { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 600px) {
+      .fault-grid  { grid-template-columns: 1fr 1fr; }
+      .sensor-row  { grid-template-columns: 1fr; }
+      #primary-fault-name { font-size: 1.6rem; }
+    }
+
+    /* ── Footer ──────────────────────────────────────────────────────── */
+    footer {
+      text-align: center;
+      padding: 20px;
+      color: var(--muted);
+      font-size: 0.78rem;
+      border-top: 1px solid var(--border);
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── HEADER ── -->
+<header>
+  <div class="logo">
+    <span class="logo-icon">⚙️</span>
+    <span>BLDC Motor Fault Detection</span>
+  </div>
+  <div style="display:flex;gap:8px">
+    <a href="/"        style="padding:6px 16px;border-radius:6px;text-decoration:none;font-size:0.85rem;font-weight:600;background:#1f6feb;color:#fff">Dashboard</a>
+    <a href="/predict" style="padding:6px 16px;border-radius:6px;text-decoration:none;font-size:0.85rem;font-weight:500;color:#7d8590">Fault Prediction</a>
+  </div>
+  <div class="header-right">
+    <span><span class="live-dot"></span> &nbsp;Live</span>
+    <span id="last-update">--:--:--</span>
+    <span id="status-badge" style="background:#21262d;color:#7d8590">CONNECTING…</span>
+  </div>
+</header>
+
+<!-- ── MAIN ── -->
+<main>
+
+  <!-- Motor Health Banner -->
+  <div id="health-banner">
+    <div class="banner-left">
+      <div class="banner-label">Motor Status</div>
+      <div id="primary-fault-name">—</div>
+      <div id="primary-fault-conf">Initializing model…</div>
+    </div>
+
+    <div class="health-ring-wrap">
+      <svg viewBox="0 0 120 120" width="120" height="120">
+        <circle class="ring-bg" cx="60" cy="60" r="50"/>
+        <circle class="ring-fg" id="ring-fg" cx="60" cy="60" r="50"
+                stroke="#3fb950"
+                stroke-dasharray="314"
+                stroke-dashoffset="314"/>
+      </svg>
+      <div class="health-ring-text">
+        <div class="val" id="health-val">0%</div>
+        <div class="lbl">Health</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sensor Readings -->
+  <div class="sensor-row">
+    <div class="sensor-card">
+      <div class="s-icon">🌡️</div>
+      <div class="s-label">Temperature</div>
+      <div class="s-val" id="s-temp">--</div>
+      <div class="s-unit">°C &nbsp;|&nbsp; LM35</div>
+    </div>
+    <div class="sensor-card">
+      <div class="s-icon">🔊</div>
+      <div class="s-label">Sound Level</div>
+      <div class="s-val" id="s-sound">--</div>
+      <div class="s-unit">ADC &nbsp;|&nbsp; KY-038</div>
+    </div>
+    <div class="sensor-card">
+      <div class="s-icon">🔄</div>
+      <div class="s-label">Rotation (IR)</div>
+      <div class="s-val" id="s-ir">--</div>
+      <div class="s-unit">IR Sensor</div>
+    </div>
+  </div>
+
+  <!-- Fault Probability Cards -->
+  <div class="fault-grid">
+    <div class="fault-card" id="card-NORMAL"         style="--card-color:#3fb950">
+      <div class="fc-header">
+        <div class="fc-name">Normal</div>
+        <div class="fc-icon">✅</div>
+      </div>
+      <div class="fc-pct" id="pct-NORMAL">0%</div>
+      <div class="fc-bar-track"><div class="fc-bar-fill" id="bar-NORMAL"></div></div>
+    </div>
+    <div class="fault-card" id="card-OVERHEATING"    style="--card-color:#f85149">
+      <div class="fc-header">
+        <div class="fc-name">Overheating</div>
+        <div class="fc-icon">🔥</div>
+      </div>
+      <div class="fc-pct" id="pct-OVERHEATING">0%</div>
+      <div class="fc-bar-track"><div class="fc-bar-fill" id="bar-OVERHEATING"></div></div>
+    </div>
+    <div class="fault-card" id="card-ROTATION_FAULT" style="--card-color:#d29922">
+      <div class="fc-header">
+        <div class="fc-name">Rotation Fault</div>
+        <div class="fc-icon">🛑</div>
+      </div>
+      <div class="fc-pct" id="pct-ROTATION_FAULT">0%</div>
+      <div class="fc-bar-track"><div class="fc-bar-fill" id="bar-ROTATION_FAULT"></div></div>
+    </div>
+    <div class="fault-card" id="card-MECHANICAL"     style="--card-color:#a371f7">
+      <div class="fc-header">
+        <div class="fc-name">Mechanical</div>
+        <div class="fc-icon">⚙️</div>
+      </div>
+      <div class="fc-pct" id="pct-MECHANICAL">0%</div>
+      <div class="fc-bar-track"><div class="fc-bar-fill" id="bar-MECHANICAL"></div></div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="charts-row">
+    <div class="chart-card">
+      <h3>📈 Motor Health &amp; Sensor Trend (Last 30 readings)</h3>
+      <canvas id="trend-chart" height="140"></canvas>
+    </div>
+    <div class="chart-card">
+      <h3>🍩 Fault Distribution (Current)</h3>
+      <canvas id="donut-chart" height="140"></canvas>
+    </div>
+  </div>
+
+  <!-- Recent Readings Table -->
+  <div class="table-card">
+    <h3>📋 Recent Readings</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Temp (°C)</th>
+          <th>Sound ADC</th>
+          <th>Health %</th>
+          <th>Detected Fault</th>
+        </tr>
+      </thead>
+      <tbody id="readings-tbody">
+        <tr><td colspan="5" style="color:var(--muted);text-align:center;padding:24px">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</main>
+
+<footer>
+  BLDC Motor Fault Detection &nbsp;|&nbsp; Team 2 — ML Prediction Dashboard &nbsp;|&nbsp;
+  <span id="data-source" style="color:var(--accent)">DEMO MODE</span>
+</footer>
+
+<script>
+/* ── Color maps ────────────────────────────────────────────────────────── */
+const COLORS = {
+  NORMAL        : '#3fb950',
+  OVERHEATING   : '#f85149',
+  ROTATION_FAULT: '#d29922',
+  MECHANICAL    : '#a371f7',
+};
+const ICONS = {
+  NORMAL: '✅', OVERHEATING: '🔥', ROTATION_FAULT: '🛑', MECHANICAL: '⚙️',
+};
+
+/* ── Chart: Trend ─────────────────────────────────────────────────────── */
+const trendCtx = document.getElementById('trend-chart').getContext('2d');
+const trendChart = new Chart(trendCtx, {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      {
+        label: 'Health %',
+        data: [],
+        borderColor: '#3fb950',
+        backgroundColor: 'rgba(63,185,80,0.1)',
+        fill: true,
+        tension: 0.4,
+        pointRadius: 2,
+        borderWidth: 2,
+      },
+      {
+        label: 'Temperature (°C)',
+        data: [],
+        borderColor: '#58a6ff',
+        backgroundColor: 'transparent',
+        tension: 0.4,
+        pointRadius: 2,
+        borderWidth: 2,
+        yAxisID: 'y2',
+      },
+    ],
+  },
+  options: {
+    responsive: true,
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { labels: { color: '#7d8590', font: { size: 11 } } } },
+    scales: {
+      x : { ticks: { color: '#7d8590', font: { size: 10 } }, grid: { color: '#30363d' } },
+      y : { ticks: { color: '#7d8590' }, grid: { color: '#30363d' }, min: 0, max: 100 },
+      y2: { position: 'right', ticks: { color: '#7d8590' }, grid: { display: false } },
+    },
+  },
+});
+
+/* ── Chart: Donut ─────────────────────────────────────────────────────── */
+const donutCtx = document.getElementById('donut-chart').getContext('2d');
+const donutChart = new Chart(donutCtx, {
+  type: 'doughnut',
+  data: {
+    labels: ['Normal', 'Overheating', 'Rotation Fault', 'Mechanical'],
+    datasets: [{
+      data: [25, 25, 25, 25],
+      backgroundColor: [
+        'rgba(63,185,80,0.85)',
+        'rgba(248,81,73,0.85)',
+        'rgba(210,153,34,0.85)',
+        'rgba(163,113,247,0.85)',
+      ],
+      borderColor: '#161b22',
+      borderWidth: 3,
+      hoverOffset: 8,
+    }],
+  },
+  options: {
+    responsive: true,
+    cutout: '68%',
+    plugins: {
+      legend: {
+        position: 'bottom',
+        labels: {
+          color: '#7d8590',
+          font: { size: 11 },
+          padding: 12,
+          boxWidth: 12,
+          boxHeight: 12,
+        },
+      },
+    },
+  },
+});
+
+/* ── Health ring ──────────────────────────────────────────────────────── */
+const CIRCUMFERENCE = 2 * Math.PI * 50;
+function setRing(pct) {
+  const fg = document.getElementById('ring-fg');
+  const offset = CIRCUMFERENCE * (1 - pct / 100);
+  fg.style.strokeDashoffset = offset;
+  fg.style.stroke = pct > 70 ? '#3fb950' : pct > 40 ? '#d29922' : '#f85149';
+  document.getElementById('health-val').textContent = pct.toFixed(1) + '%';
+}
+
+/* ── Badge colors ─────────────────────────────────────────────────────── */
+function badgeCss(fault) {
+  const map = {
+    NORMAL: 'background:#1b4332;color:#3fb950',
+    OVERHEATING: 'background:#3b1c1c;color:#f85149',
+    ROTATION_FAULT: 'background:#3b2c00;color:#d29922',
+    MECHANICAL: 'background:#2e2050;color:#a371f7',
+  };
+  return map[fault] || 'background:#21262d;color:#7d8590';
+}
+
+/* ── Update UI ────────────────────────────────────────────────────────── */
+let prevFault = null;
+
+function updateUI(data) {
+  const { sensor, probabilities, primary_fault, primary_pct, health, timestamp, source } = data;
+
+  /* Header */
+  document.getElementById('last-update').textContent = timestamp;
+  const badge = document.getElementById('status-badge');
+  badge.textContent = primary_fault.replace('_', ' ');
+  badge.style = `background:${COLORS[primary_fault]}22;color:${COLORS[primary_fault]};
+                 padding:4px 12px;border-radius:999px;font-size:0.78rem;font-weight:600;
+                 text-transform:uppercase;letter-spacing:0.5px;transition:all 0.4s`;
+
+  /* Banner */
+  const banner = document.getElementById('health-banner');
+  banner.style.borderColor = COLORS[primary_fault];
+  document.getElementById('primary-fault-name').style.color = COLORS[primary_fault];
+  document.getElementById('primary-fault-name').textContent =
+    ICONS[primary_fault] + ' ' + primary_fault.replace('_', ' ');
+  document.getElementById('primary-fault-conf').textContent =
+    `Confidence: ${primary_pct.toFixed(2)}%`;
+
+  /* Health ring */
+  setRing(health);
+
+  /* Sensors */
+  document.getElementById('s-temp').textContent  = sensor.temperature.toFixed(2);
+  document.getElementById('s-sound').textContent = sensor.sound;
+  const irEl = document.getElementById('s-ir');
+  irEl.textContent = sensor.ir_detection ? 'RUNNING' : 'STOPPED';
+  irEl.style.color = sensor.ir_detection ? '#3fb950' : '#f85149';
+
+  /* Fault cards */
+  const order = ['NORMAL', 'OVERHEATING', 'ROTATION_FAULT', 'MECHANICAL'];
+  order.forEach(fault => {
+    const pct = (probabilities[fault] || 0).toFixed(2);
+    document.getElementById('pct-' + fault).textContent = pct + '%';
+    document.getElementById('bar-' + fault).style.width  = pct + '%';
+    const card = document.getElementById('card-' + fault);
+    if (fault === primary_fault) {
+      card.classList.add('active');
+    } else {
+      card.classList.remove('active');
+    }
+  });
+
+  /* Donut */
+  donutChart.data.datasets[0].data = order.map(f => probabilities[f] || 0);
+  donutChart.update('none');
+
+  /* Source label */
+  const srcEl = document.getElementById('data-source');
+  if (source === 'live') {
+    srcEl.textContent = 'LIVE — MySQL Connected';
+    srcEl.style.color = '#3fb950';
+  } else {
+    srcEl.textContent = 'DEMO MODE (No DB connected)';
+    srcEl.style.color = '#58a6ff';
+  }
+}
+
+/* ── Update trend chart + table from history ──────────────────────────── */
+function updateHistory(history) {
+  const labels = history.map(h => h.time);
+  const healths = history.map(h => h.health);
+  const temps   = history.map(h => h.temp);
+
+  trendChart.data.labels = labels;
+  trendChart.data.datasets[0].data = healths;
+  trendChart.data.datasets[1].data = temps;
+  trendChart.update('none');
+
+  /* Table */
+  const tbody = document.getElementById('readings-tbody');
+  const rows  = [...history].reverse().slice(0, 10);
+  tbody.innerHTML = rows.map(h => `
+    <tr>
+      <td style="color:var(--muted)">${h.time}</td>
+      <td>${parseFloat(h.temp).toFixed(2)}</td>
+      <td>${h.sound}</td>
+      <td>
+        <div style="display:flex;align-items:center;gap:8px">
+          <div style="width:60px;height:6px;background:var(--surface2);border-radius:99px;overflow:hidden">
+            <div style="width:${h.health}%;height:100%;background:${h.health>70?'#3fb950':h.health>40?'#d29922':'#f85149'};border-radius:99px;transition:width .5s"></div>
+          </div>
+          <span>${parseFloat(h.health).toFixed(1)}%</span>
+        </div>
+      </td>
+      <td><span class="badge" style="${badgeCss(h.fault)}">${h.fault.replace('_',' ')}</span></td>
+    </tr>
+  `).join('');
+}
+
+/* ── Poll every 2 seconds ─────────────────────────────────────────────── */
+async function poll() {
+  try {
+    const [r1, r2] = await Promise.all([
+      fetch('/api/predict').then(r => r.json()),
+      fetch('/api/history').then(r => r.json()),
+    ]);
+    updateUI(r1);
+    updateHistory(r2);
+  } catch (e) {
+    console.warn('Poll error:', e);
+  }
+}
+
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
